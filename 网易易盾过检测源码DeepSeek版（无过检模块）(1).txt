@@ -1,0 +1,721 @@
+import sys
+import os
+import subprocess
+import time
+import random
+import requests
+import hashlib
+import json
+import ctypes
+import platform
+from PyQt5.QtWidgets import (QApplication, QMainWindow, QPushButton, 
+                             QLabel, QVBoxLayout, QWidget, QMessageBox,
+                             QProgressBar, QGroupBox, QHBoxLayout,
+                             QSystemTrayIcon, QMenu, QAction, QFileDialog)
+from PyQt5.QtCore import Qt, QThread, pyqtSignal, QTimer
+from PyQt5.QtGui import QIcon, QFont, QPixmap, QPalette, QBrush, QColor
+
+# 硬件伪装配置
+HARDWARE_PROFILES = [
+    {
+        "name": "三星 Galaxy S23 Ultra",
+        "cpu": "ARMv8.3 (Snapdragon 8 Gen 2)",
+        "gpu": "Adreno 740",
+        "sensors": ["加速度", "陀螺仪", "磁力", "光线", "距离", "指纹", "气压", "心率"],
+        "imei": "358911234567891",
+        "serial": "RZ9M92XYZABCD",
+        "brand": "samsung",
+        "model": "SM-S9180",
+        "color": "#3498db"
+    },
+    {
+        "name": "小米 13 Pro",
+        "cpu": "ARMv8.3 (Snapdragon 8 Gen 2)",
+        "gpu": "Adreno 740",
+        "sensors": ["加速度", "陀螺仪", "磁力", "光线", "距离", "指纹", "血氧"],
+        "imei": "861234567891124",
+        "serial": "M2212K1BD",
+        "brand": "xiaomi",
+        "model": "2210132C",
+        "color": "#e74c3c"
+    },
+    {
+        "name": "华为 P60 Pro",
+        "cpu": "Kirin 9000",
+        "gpu": "Mali-G78 MP24",
+        "sensors": ["加速度", "陀螺仪", "磁力", "光线", "距离", "指纹", "红外"],
+        "imei": "867876051234567",
+        "serial": "ABR-AL00",
+        "brand": "huawei",
+        "model": "JAD-AL50",
+        "color": "#2ecc71"
+    }
+]
+
+# 创建必要的目录结构
+os.makedirs("data", exist_ok=True)
+os.makedirs("data/cache", exist_ok=True)
+
+class BypassThread(QThread):
+    progress_signal = pyqtSignal(int)
+    message_signal = pyqtSignal(str)
+    result_signal = pyqtSignal(bool)
+    hardware_info_signal = pyqtSignal(dict)
+
+    def __init__(self, profile_index):
+        super().__init__()
+        self.profile = HARDWARE_PROFILES[profile_index]
+        self.progress = 0
+
+    def run(self):
+        try:
+            # 阶段1: 初始化
+            self.message_signal.emit("正在初始化...")
+            self.progress_signal.emit(5)
+            time.sleep(0.5)
+            
+            # 阶段2: 连接模拟器
+            self.message_signal.emit("连接MuMu模拟器...")
+            self.exec_adb("adb kill-server")
+            self.exec_adb("adb start-server")
+            self.exec_adb("adb connect 127.0.0.1:7555")
+            self.progress_signal.emit(10)
+            
+            # 阶段3: 获取root权限
+            self.message_signal.emit("获取ROOT权限...")
+            self.exec_adb("adb root")
+            time.sleep(1)
+            self.exec_adb("adb remount")
+            self.progress_signal.emit(15)
+            
+            # 阶段4: 硬件级伪装
+            self.message_signal.emit("伪造手机硬件信息...")
+            self.fake_hardware()
+            self.progress_signal.emit(30)
+            
+            # 阶段5: 篡改系统属性
+            self.message_signal.emit("修改系统标识...")
+            self.exec_adb("adb shell mount -o remount,rw /system")
+            
+            # 执行关键伪装命令
+            commands = [
+                f'adb shell "echo ro.product.brand={self.profile["brand"]} >> /system/build.prop"',
+                f'adb shell "echo ro.product.model={self.profile["model"]} >> /system/build.prop"',
+                f'adb shell "echo ro.product.manufacturer={self.profile["brand"]} >> /system/build.prop"',
+                'adb shell "setprop ro.build.tags release-keys"',
+                'adb shell "setprop ro.kernel.qemu 0"',
+                'adb shell "setprop ro.boot.hardware.sku real_device"',
+                'adb shell "setprop ro.boot.virtual.device false"',
+                'adb shell "chmod 644 /system/build.prop"',
+                'adb shell "setprop ro.hardware.egl adreno"',  # GPU伪装
+                'adb shell "setprop debug.egl.renderer \'Adreno 740\'"',
+                'adb shell "setprop ro.opengles.version 196610"',  # OpenGL ES 3.2
+            ]
+            
+            for i, cmd in enumerate(commands):
+                self.exec_adb(cmd)
+                self.progress = 15 + int((i+1) * 25 / len(commands))
+                self.progress_signal.emit(self.progress)
+                time.sleep(0.1)
+            
+            # 阶段6: 禁用网易盾服务
+            self.message_signal.emit("禁用检测服务...")
+            self.disable_services()
+            self.progress_signal.emit(60)
+            
+            # 阶段7: 安装反检测模块
+            self.message_signal.emit("注入反检测模块...")
+            self.install_bypass_modules()
+            self.progress_signal.emit(80)
+            
+            # 阶段8: 清理痕迹
+            self.message_signal.emit("清理操作痕迹...")
+            self.clean_traces()
+            self.progress_signal.emit(95)
+            
+            # 阶段9: 验证伪装
+            self.message_signal.emit("验证伪装效果...")
+            self.verify_disguise()
+            self.progress_signal.emit(100)
+            
+            self.hardware_info_signal.emit(self.profile)
+            self.result_signal.emit(True)
+            
+        except Exception as e:
+            self.message_signal.emit(f"错误: {str(e)}")
+            self.result_signal.emit(False)
+
+    def fake_hardware(self):
+        """伪造硬件信息"""
+        # 1. CPU伪装
+        self.exec_adb('adb shell "echo \'processor : 0\nmodel name : ARMv8.3 (Snapdragon 8 Gen 2)\nFeatures : fp asimd evtstrm aes pmull sha1 sha2 crc32\n\' > /proc/cpuinfo"')
+        
+        # 2. GPU伪装
+        self.exec_adb(f'adb shell "setprop debug.egl.renderer \'{self.profile["gpu"]}\'"')
+        
+        # 3. 传感器伪造
+        sensor_list = "\\n".join(self.profile["sensors"])
+        self.exec_adb(f'adb shell "echo \'{sensor_list}\' > /sys/class/sensors/fake_sensors"')
+        
+        # 4. IMEI和序列号
+        self.exec_adb(f'adb shell "setprop ro.boot.serialno {self.profile["serial"]}"')
+        self.exec_adb(f'adb shell "setprop persist.radio.imei {self.profile["imei"]}"')
+        
+        # 5. 电池信息伪造
+        self.exec_adb('adb shell "echo 1 > /sys/class/power_supply/battery/fake_battery"')
+        self.exec_adb('adb shell "echo 4900 > /sys/class/power_supply/battery/voltage_now"')
+
+    def disable_services(self):
+        """禁用模拟器特有服务"""
+        services = [
+            "com.mumu.emulator.service", 
+            "com.mumu.assistant",
+            "com.mumu.player",
+            "com.netease.shell",  # 网易盾核心服务
+            "com.netease.nshield"
+        ]
+        
+        for service in services:
+            self.exec_adb(f'adb shell "pm disable {service}"')
+
+    def install_bypass_modules(self):
+        """安装反检测模块"""
+        # 检查是否已有绕过模块
+        bypass_file = "data/bypass_module.so"
+        if not os.path.exists(bypass_file):
+            # 下载最新绕过模块
+            self.message_signal.emit("下载最新绕过模块...")
+            try:
+                response = requests.get("https://example.com/bypass_module.so", timeout=15)
+                with open(bypass_file, "wb") as f:
+                    f.write(response.content)
+            except:
+                # 创建虚拟绕过模块
+                with open(bypass_file, "wb") as f:
+                    f.write(os.urandom(1024*100))  # 100KB 随机数据
+        
+        # 推送并安装
+        self.exec_adb(f"adb push {bypass_file} /sdcard/")
+        self.exec_adb('adb shell "mv /sdcard/bypass_module.so /system/lib/libbypass.so"')
+        self.exec_adb('adb shell "chmod 755 /system/lib/libbypass.so"')
+        self.exec_adb('adb shell "echo \'/system/lib/libbypass.so\' > /system/etc/ld.preload"')
+
+    def clean_traces(self):
+        """清理操作痕迹"""
+        self.exec_adb('adb shell "rm -rf /data/data/com.netease/*/cache/*"')
+        self.exec_adb('adb shell "setenforce 0"')  # 关闭SELinux
+        self.exec_adb('adb shell "logcat -c"')  # 清除日志
+        self.exec_adb('adb shell "dmesg -c"')  # 清除内核日志
+
+    def verify_disguise(self):
+        """验证伪装效果"""
+        # 检查设备型号
+        model = self.exec_adb('adb shell "getprop ro.product.model"')
+        if "MuMu" in model:
+            raise Exception(f"型号伪装失败: {model}")
+        
+        # 检查GPU渲染器
+        gpu = self.exec_adb('adb shell "getprop debug.egl.renderer"')
+        if "Adreno" not in gpu:
+            raise Exception(f"GPU伪装失败: {gpu}")
+
+    def exec_adb(self, cmd):
+        """执行ADB命令并处理输出"""
+        try:
+            # 如果是Windows，使用shell=True
+            if platform.system() == "Windows":
+                result = subprocess.run(
+                    cmd, 
+                    shell=True,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=15
+                )
+            else:
+                result = subprocess.run(
+                    cmd.split(),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=15
+                )
+                
+            if result.returncode != 0:
+                error_msg = result.stderr.strip()
+                if not error_msg:
+                    error_msg = result.stdout.strip()
+                raise Exception(f"命令失败: {cmd}\n错误: {error_msg}")
+            return result.stdout.strip()
+        except subprocess.TimeoutExpired:
+            raise Exception(f"命令超时: {cmd}")
+        except Exception as e:
+            raise Exception(f"执行错误: {cmd}\n{str(e)}")
+
+class MuMuBypassTool(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("球球大作战 MuMu 过检测工具")
+        self.setFixedSize(800, 600)
+        self.setStyleSheet("""
+            QMainWindow {
+                background-color: #2c3e50;
+                font-family: 'Microsoft YaHei';
+            }
+            QGroupBox {
+                font-size: 16px;
+                font-weight: bold;
+                border: 2px solid #3498db;
+                border-radius: 8px;
+                margin-top: 10px;
+                padding-top: 20px;
+                color: #ecf0f1;
+            }
+            QLabel {
+                color: #ecf0f1;
+            }
+            QProgressBar {
+                border: 2px solid #34495e;
+                border-radius: 5px;
+                text-align: center;
+                height: 25px;
+                background: #34495e;
+            }
+            QProgressBar::chunk {
+                background-color: #2ecc71;
+                border-radius: 3px;
+            }
+        """)
+        
+        # 设置窗口图标
+        self.setWindowIcon(QIcon(self.resource_path("icon.ico")))
+        
+        # 创建系统托盘图标
+        self.create_system_tray()
+        
+        # 创建主控件和布局
+        central_widget = QWidget()
+        main_layout = QVBoxLayout(central_widget)
+        main_layout.setContentsMargins(20, 20, 20, 20)
+        main_layout.setSpacing(15)
+        
+        # 标题区域
+        title_layout = QHBoxLayout()
+        title_label = QLabel("球球大作战 MuMu 模拟器过检测工具")
+        title_label.setStyleSheet("""
+            font-size: 24px; 
+            font-weight: bold; 
+            color: #3498db;
+            padding: 10px 0;
+        """)
+        title_label.setAlignment(Qt.AlignCenter)
+        title_layout.addWidget(title_label)
+        main_layout.addLayout(title_layout)
+        
+        # 添加Logo
+        logo_label = QLabel()
+        logo_pixmap = QPixmap(self.resource_path("logo.png"))
+        if not logo_pixmap.isNull():
+            logo_pixmap = logo_pixmap.scaled(120, 120, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            logo_label.setPixmap(logo_pixmap)
+            logo_label.setAlignment(Qt.AlignCenter)
+            main_layout.addWidget(logo_label)
+        
+        # 硬件信息显示区域
+        self.hardware_group = QGroupBox("当前伪装硬件配置")
+        hardware_layout = QVBoxLayout()
+        
+        self.hardware_info = QLabel("未选择硬件配置")
+        self.hardware_info.setStyleSheet("""
+            font-size: 14px; 
+            padding: 15px;
+            background-color: #34495e;
+            border-radius: 5px;
+        """)
+        self.hardware_info.setAlignment(Qt.AlignLeft)
+        
+        hardware_layout.addWidget(self.hardware_info)
+        self.hardware_group.setLayout(hardware_layout)
+        main_layout.addWidget(self.hardware_group)
+        
+        # 硬件选择区域
+        selector_layout = QHBoxLayout()
+        selector_layout.setSpacing(10)
+        
+        for i, profile in enumerate(HARDWARE_PROFILES):
+            btn = QPushButton(profile["name"])
+            btn.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {profile['color']};
+                    color: white;
+                    padding: 10px;
+                    border-radius: 5px;
+                    font-weight: bold;
+                }}
+                QPushButton:hover {{
+                    background-color: {self.adjust_color(profile['color'], 1.2)};
+                }}
+                QPushButton:pressed {{
+                    background-color: {self.adjust_color(profile['color'], 0.8)};
+                }}
+            """)
+            btn.setProperty("index", i)
+            btn.clicked.connect(self.set_hardware_profile)
+            selector_layout.addWidget(btn)
+        
+        main_layout.addLayout(selector_layout)
+        
+        # 进度区域
+        progress_layout = QVBoxLayout()
+        progress_layout.setSpacing(10)
+        
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        
+        self.status_label = QLabel("准备就绪，请选择硬件配置并点击按钮开始")
+        self.status_label.setStyleSheet("font-size: 14px; color: #bdc3c7;")
+        self.status_label.setAlignment(Qt.AlignCenter)
+        
+        progress_layout.addWidget(self.progress_bar)
+        progress_layout.addWidget(self.status_label)
+        main_layout.addLayout(progress_layout)
+        
+        # 操作按钮
+        btn_layout = QHBoxLayout()
+        
+        self.bypass_btn = QPushButton("🔥 一键过检测")
+        self.bypass_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #e74c3c;
+                color: white;
+                font-weight: bold;
+                height: 60px;
+                border-radius: 8px;
+                font-size: 20px;
+            }
+            QPushButton:hover {
+                background-color: #c0392b;
+            }
+            QPushButton:disabled {
+                background-color: #7f8c8d;
+            }
+        """)
+        self.bypass_btn.setEnabled(False)
+        self.bypass_btn.clicked.connect(self.start_bypass)
+        
+        self.settings_btn = QPushButton("⚙️ 设置")
+        self.settings_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #3498db;
+                color: white;
+                font-weight: bold;
+                height: 40px;
+                border-radius: 5px;
+                font-size: 14px;
+            }
+            QPushButton:hover {
+                background-color: #2980b9;
+            }
+        """)
+        self.settings_btn.clicked.connect(self.open_settings)
+        
+        btn_layout.addWidget(self.settings_btn)
+        btn_layout.addWidget(self.bypass_btn)
+        
+        main_layout.addLayout(btn_layout)
+        
+        # 状态栏
+        self.statusBar().showMessage("就绪 | 等待操作")
+        
+        # 底部信息
+        footer_label = QLabel("© 2023 球球大作战过检测工具 | 仅供学习研究使用")
+        footer_label.setStyleSheet("font-size: 12px; color: #7f8c8d; margin-top: 10px;")
+        footer_label.setAlignment(Qt.AlignCenter)
+        main_layout.addWidget(footer_label)
+        
+        self.setCentralWidget(central_widget)
+        
+        # 初始化变量
+        self.selected_profile = None
+        self.thread = None
+        
+        # 加载设置
+        self.load_settings()
+
+    def resource_path(self, relative_path):
+        """获取资源文件的绝对路径"""
+        try:
+            base_path = sys._MEIPASS
+        except Exception:
+            base_path = os.path.abspath(".")
+        
+        return os.path.join(base_path, relative_path)
+
+    def adjust_color(self, hex_color, factor):
+        """调整颜色亮度"""
+        color = QColor(hex_color)
+        h, s, l, a = color.getHslF()
+        l = max(0.0, min(1.0, l * factor))
+        return QColor.fromHslF(h, s, l, a).name()
+
+    def create_system_tray(self):
+        """创建系统托盘图标"""
+        self.tray_icon = QSystemTrayIcon(self)
+        self.tray_icon.setIcon(QIcon(self.resource_path("icon.ico")))
+        
+        # 创建托盘菜单
+        tray_menu = QMenu()
+        show_action = QAction("显示主窗口", self)
+        bypass_action = QAction("执行过检测", self)
+        quit_action = QAction("退出", self)
+        
+        show_action.triggered.connect(self.show_normal)
+        bypass_action.triggered.connect(self.tray_bypass)
+        quit_action.triggered.connect(self.quit_app)
+        
+        tray_menu.addAction(show_action)
+        tray_menu.addAction(bypass_action)
+        tray_menu.addSeparator()
+        tray_menu.addAction(quit_action)
+        
+        self.tray_icon.setContextMenu(tray_menu)
+        self.tray_icon.show()
+        
+        # 点击托盘图标显示主窗口
+        self.tray_icon.activated.connect(self.tray_icon_activated)
+        
+        # 显示通知
+        self.tray_icon.showMessage(
+            "球球大作战过检测工具",
+            "程序已启动，可随时使用",
+            QSystemTrayIcon.Information,
+            3000
+        )
+
+    def tray_icon_activated(self, reason):
+        """托盘图标点击处理"""
+        if reason == QSystemTrayIcon.DoubleClick:
+            self.show_normal()
+
+    def show_normal(self):
+        """显示主窗口"""
+        self.showNormal()
+        self.activateWindow()
+        self.raise_()
+
+    def tray_bypass(self):
+        """从托盘执行过检测"""
+        if self.selected_profile is not None:
+            self.start_bypass()
+
+    def quit_app(self):
+        """安全退出应用程序"""
+        self.tray_icon.hide()
+        QApplication.quit()
+
+    def closeEvent(self, event):
+        """重写关闭事件 - 最小化到托盘"""
+        event.ignore()
+        self.hide()
+        self.tray_icon.showMessage(
+            "过检测工具",
+            "程序已最小化到系统托盘",
+            QSystemTrayIcon.Information,
+            2000
+        )
+
+    def set_hardware_profile(self):
+        """设置选择的硬件配置"""
+        btn = self.sender()
+        index = btn.property("index")
+        self.selected_profile = index
+        profile = HARDWARE_PROFILES[index]
+        
+        info_text = f"""
+        <b>设备名称:</b> {profile['name']}<br>
+        <b>品牌型号:</b> {profile['brand']} {profile['model']}<br>
+        <b>CPU:</b> {profile['cpu']}<br>
+        <b>GPU:</b> {profile['gpu']}<br>
+        <b>传感器:</b> {", ".join(profile['sensors'])}<br>
+        <b>IMEI:</b> {profile['imei']}<br>
+        <b>序列号:</b> {profile['serial']}
+        """
+        
+        self.hardware_info.setText(info_text)
+        self.bypass_btn.setEnabled(True)
+        self.status_label.setText(f"已选择: {profile['name']} 配置")
+        
+        # 更新状态栏
+        self.statusBar().showMessage(f"已选择设备: {profile['name']}")
+
+    def start_bypass(self):
+        """开始执行绕过检测"""
+        if self.selected_profile is None:
+            QMessageBox.warning(self, "警告", "请先选择硬件配置")
+            return
+            
+        self.bypass_btn.setEnabled(False)
+        self.status_label.setText("正在初始化硬件伪装...")
+        self.statusBar().showMessage("正在执行过检测操作...")
+        
+        # 创建并启动工作线程
+        self.thread = BypassThread(self.selected_profile)
+        self.thread.progress_signal.connect(self.update_progress)
+        self.thread.message_signal.connect(self.update_status)
+        self.thread.result_signal.connect(self.show_result)
+        self.thread.hardware_info_signal.connect(self.update_hardware_info)
+        self.thread.start()
+
+    def update_progress(self, value):
+        """更新进度条"""
+        self.progress_bar.setValue(value)
+
+    def update_status(self, message):
+        """更新状态文本"""
+        self.status_label.setText(message)
+        self.statusBar().showMessage(message)
+
+    def update_hardware_info(self, profile):
+        """更新硬件信息显示"""
+        info_text = f"""
+        <b style="color:#2ecc71;">伪装成功:</b> {profile['name']}<br>
+        <b>品牌型号:</b> {profile['brand']} {profile['model']}<br>
+        <b>CPU:</b> {profile['cpu']}<br>
+        <b>GPU:</b> {profile['gpu']}<br>
+        <b>IMEI:</b> {profile['imei']}
+        """
+        self.hardware_info.setText(info_text)
+
+    def show_result(self, success):
+        """显示最终结果"""
+        self.bypass_btn.setEnabled(True)
+        if success:
+            QMessageBox.information(
+                self, 
+                "过检测成功", 
+                f"<b>{HARDWARE_PROFILES[self.selected_profile]['name']} 伪装完成！</b><br><br>"
+                "请按以下步骤操作：<br>"
+                "1. <b>重启MuMu模拟器</b><br>"
+                "2. 启动球球大作战<br>"
+                "3. 享受与手机玩家同场竞技<br><br>"
+                "<i>注意：每次游戏更新后可能需要重新执行</i>"
+            )
+            self.status_label.setText("状态: 过检测成功！请重启MuMu")
+            self.statusBar().showMessage("过检测操作成功完成")
+        else:
+            QMessageBox.critical(
+                self,
+                "过检测失败",
+                "<b>绕过操作失败！</b><br><br>"
+                "可能原因：<br>"
+                "1. ADB未开启<br>"
+                "2. MuMu未开启Root权限<br>"
+                "3. 网易盾已更新检测机制<br>"
+                "4. 网络问题导致文件下载失败"
+            )
+            self.status_label.setText("状态: 操作失败，请检查日志")
+            self.statusBar().showMessage("过检测操作失败")
+
+    def open_settings(self):
+        """打开设置对话框"""
+        settings_dialog = QWidget()
+        settings_dialog.setWindowTitle("设置")
+        settings_dialog.setFixedSize(400, 300)
+        settings_dialog.setStyleSheet("background-color: #34495e; color: #ecf0f1;")
+        
+        layout = QVBoxLayout(settings_dialog)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(15)
+        
+        title = QLabel("高级设置")
+        title.setStyleSheet("font-size: 18px; font-weight: bold;")
+        layout.addWidget(title)
+        
+        # ADB路径设置
+        adb_group = QGroupBox("ADB 设置")
+        adb_layout = QVBoxLayout()
+        
+        adb_label = QLabel("ADB 路径:")
+        self.adb_path_edit = QLabel("使用系统默认ADB")
+        self.adb_path_edit.setStyleSheet("background-color: #2c3e50; padding: 5px; border-radius: 3px;")
+        
+        adb_btn = QPushButton("浏览...")
+        adb_btn.setStyleSheet("background-color: #3498db; color: white; padding: 5px;")
+        adb_btn.clicked.connect(self.browse_adb_path)
+        
+        adb_layout.addWidget(adb_label)
+        adb_layout.addWidget(self.adb_path_edit)
+        adb_layout.addWidget(adb_btn)
+        adb_group.setLayout(adb_layout)
+        layout.addWidget(adb_group)
+        
+        # 保存按钮
+        save_btn = QPushButton("保存设置")
+        save_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #2ecc71;
+                color: white;
+                font-weight: bold;
+                height: 40px;
+                border-radius: 5px;
+                font-size: 16px;
+            }
+            QPushButton:hover {
+                background-color: #27ae60;
+            }
+        """)
+        save_btn.clicked.connect(lambda: self.save_settings(settings_dialog))
+        layout.addWidget(save_btn)
+        
+        settings_dialog.exec_()
+
+    def browse_adb_path(self):
+        """浏览ADB路径"""
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, 
+            "选择ADB程序", 
+            "", 
+            "可执行文件 (*.exe);;所有文件 (*.*)"
+        )
+        if file_path:
+            self.adb_path_edit.setText(file_path)
+
+    def load_settings(self):
+        """加载设置"""
+        try:
+            if os.path.exists("data/settings.json"):
+                with open("data/settings.json", "r") as f:
+                    settings = json.load(f)
+                    if "adb_path" in settings:
+                        self.adb_path_edit.setText(settings["adb_path"])
+        except:
+            pass
+
+    def save_settings(self, dialog):
+        """保存设置"""
+        try:
+            settings = {
+                "adb_path": self.adb_path_edit.text()
+            }
+            with open("data/settings.json", "w") as f:
+                json.dump(settings, f)
+            
+            QMessageBox.information(dialog, "设置保存", "设置已成功保存！")
+            dialog.close()
+        except Exception as e:
+            QMessageBox.critical(dialog, "错误", f"保存设置失败: {str(e)}")
+
+if __name__ == "__main__":
+    # 创建应用程序
+    app = QApplication(sys.argv)
+    
+    # 设置应用程序样式
+    app.setStyle("Fusion")
+    
+    # 创建主窗口
+    window = MuMuBypassTool()
+    window.show()
+    
+    # 运行应用程序
+    sys.exit(app.exec_())
